@@ -1,0 +1,396 @@
+-- LocalScript: Válvula Studio usando WindUI directamente + Colores + Xcg + Optimizado
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+
+local player = Players.LocalPlayer
+
+-- Radio en studs alrededor de tu personaje (18 cubre cuerpo completo, manos y arma)
+local RADIUS_STUDS = 18
+
+-- Pon aquí "rbxassetid://ID" si subes una textura propia de rayas blancas + estrellas/puntos para Xcg
+local XCG_CUSTOM_TEXTURE_ID = ""
+
+-- Opcional: pon aquí "rbxassetid://ID" para añadir una textura de líneas extra a los demás colores
+local ALL_COLORS_LINE_TEXTURE_ID = ""
+
+local COLOR_OPTIONS = {
+	{ name = "Negro", color = Color3.fromRGB(15, 15, 15), mode = "solid" },
+	{ name = "Xcg", color = Color3.fromRGB(15, 15, 18), mode = "xcg" },
+	{ name = "Blanco", color = Color3.fromRGB(255, 255, 255), mode = "solid" },
+	{ name = "Rosa", color = Color3.fromRGB(255, 105, 180), mode = "solid" },
+	{ name = "Morado", color = Color3.fromRGB(145, 65, 220), mode = "solid" },
+	{ name = "Verde", color = Color3.fromRGB(45, 200, 90), mode = "solid" },
+	{ name = "Rojo", color = Color3.fromRGB(235, 50, 50), mode = "solid" },
+	{ name = "Azul", color = Color3.fromRGB(45, 110, 245), mode = "solid" },
+	{ name = "Cian", color = Color3.fromRGB(35, 225, 235), mode = "solid" },
+	{ name = "Beige", color = Color3.fromRGB(225, 205, 175), mode = "solid" },
+	{ name = "Naranja", color = Color3.fromRGB(250, 130, 30), mode = "solid" },
+	{ name = "Amarillo", color = Color3.fromRGB(250, 225, 45), mode = "solid" },
+	{ name = "Dorado", color = Color3.fromRGB(218, 172, 42), mode = "solid" },
+	{ name = "Magenta", color = Color3.fromRGB(225, 45, 185), mode = "solid" },
+	{ name = "Lima", color = Color3.fromRGB(155, 235, 55), mode = "solid" },
+	{ name = "Coral", color = Color3.fromRGB(250, 115, 95), mode = "solid" },
+}
+
+local currentOption = COLOR_OPTIONS[1] -- Negro por defecto
+local trackedParts: { [BasePart]: boolean } = {}
+local watchedRoots: { [Instance]: boolean } = {}
+
+local WEAPON_KEYWORDS = {
+	"default", "revolver", "knife", "gun", "pistol", "rifle", "shotgun", "smg",
+	"sniper", "cannon", "sword", "blade", "cuchillo", "espada", "pistola", "sai",
+	"sweet madness", "basicsai", "basic sai", "katana", "flyswatter", "titan sword",
+	"stonebreaker", "soulthorn", "spiritshard", "everlasting amber", "bloomhook",
+	"seasword", "last bite", "tartan", "blue flourish", "amberpetal", "sickle",
+	"harvest heirloom", "night weaver", "bop gun", "super x", "flare gun",
+	"divine emberlock", "everlight", "emberbloom", "dragon ar", "midnight marigold",
+	"honeycrisp", "ww2 gun", "candleflare", "eternal blossom", "circus gun",
+	"broom stick", "nail gun", "scarlet petalshot", "injection gun", "barrel gun",
+	"handle", "barrel", "cylinder", "grip", "hammer", "trigger", "slide", "hilt",
+}
+
+local FLASH_KEYWORDS = {
+	"flash", "muzzle", "spark", "fire", "shot", "shoot", "tracer", "destello", "disparo",
+}
+
+local FACES = {
+	Enum.NormalId.Front,
+	Enum.NormalId.Back,
+	Enum.NormalId.Left,
+	Enum.NormalId.Right,
+	Enum.NormalId.Top,
+	Enum.NormalId.Bottom,
+}
+
+local function matchesKeywords(name: string, list: { string }): boolean
+	local lower = string.lower(name)
+	for i = 1, #list do
+		if string.find(lower, list[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function getCharacterCenter(): Vector3?
+	local char = player.Character
+	if not char then
+		return nil
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("Head")
+	if root and root:IsA("BasePart") then
+		return root.Position
+	end
+	return nil
+end
+
+local function getInstancePosition(obj: Instance): Vector3?
+	if obj:IsA("BasePart") then
+		return obj.Position
+	end
+	local parent = obj.Parent
+	if parent and parent:IsA("BasePart") then
+		return parent.Position
+	end
+	return nil
+end
+
+local function isWithinCharacterRadius(obj: Instance): boolean
+	local char = player.Character
+	local bp = player:FindFirstChildOfClass("Backpack")
+	if (char and obj:IsDescendantOf(char)) or (bp and obj:IsDescendantOf(bp)) then
+		return true
+	end
+
+	local center = getCharacterCenter()
+	if not center then
+		return true
+	end
+
+	local pos = getInstancePosition(obj)
+	if not pos then
+		local cam = Workspace.CurrentCamera
+		if cam and obj:IsDescendantOf(cam) then
+			return (cam.CFrame.Position - center).Magnitude <= RADIUS_STUDS
+		end
+		return true
+	end
+
+	return (pos - center).Magnitude <= RADIUS_STUDS
+end
+
+local function isOtherPlayerCharacter(obj: Instance): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and plr.Character and obj:IsDescendantOf(plr.Character) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isFlashEffect(obj: Instance): boolean
+	local cur: Instance? = obj
+	while cur and cur ~= Workspace do
+		if matchesKeywords(cur.Name, FLASH_KEYWORDS) then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function isWeaponObject(obj: Instance): boolean
+	if isOtherPlayerCharacter(obj) then
+		return false
+	end
+	if not isWithinCharacterRadius(obj) then
+		return false
+	end
+
+	local cur: Instance? = obj
+	while cur and cur ~= Workspace do
+		if cur:IsA("Tool") or matchesKeywords(cur.Name, WEAPON_KEYWORDS) then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function clearCustomOverlays(part: BasePart)
+	for _, child in ipairs(part:GetChildren()) do
+		if child.Name == "Valvula_LineHighlight" or child.Name == "Valvula_XcgPattern" then
+			child:Destroy()
+		end
+	end
+end
+
+local function applyXcgPattern(part: BasePart)
+	clearCustomOverlays(part)
+	if XCG_CUSTOM_TEXTURE_ID == "" then
+		return
+	end
+
+	for _, face in ipairs(FACES) do
+		local stripeTex = Instance.new("Texture")
+		stripeTex.Name = "Valvula_XcgPattern"
+		stripeTex.Texture = XCG_CUSTOM_TEXTURE_ID
+		stripeTex.Color3 = Color3.fromRGB(255, 255, 255)
+		stripeTex.Transparency = 0.12
+		stripeTex.Face = face
+		stripeTex.StudsPerTileU = 1.4
+		stripeTex.StudsPerTileV = 1.4
+		stripeTex.Parent = part
+
+		local starTex = Instance.new("Texture")
+		starTex.Name = "Valvula_XcgPattern"
+		starTex.Texture = XCG_CUSTOM_TEXTURE_ID
+		starTex.Color3 = Color3.fromRGB(245, 248, 255)
+		starTex.Transparency = 0.25
+		starTex.Face = face
+		starTex.StudsPerTileU = 0.75
+		starTex.StudsPerTileV = 0.75
+		starTex.OffsetStudsU = 0.35
+		starTex.OffsetStudsV = 0.35
+		starTex.Parent = part
+	end
+end
+
+local function applyLineHighlights(part: BasePart)
+	clearCustomOverlays(part)
+	if ALL_COLORS_LINE_TEXTURE_ID == "" then
+		return
+	end
+
+	for _, face in ipairs(FACES) do
+		local tex = Instance.new("Texture")
+		tex.Name = "Valvula_LineHighlight"
+		tex.Texture = ALL_COLORS_LINE_TEXTURE_ID
+		tex.Color3 = Color3.fromRGB(255, 255, 255)
+		tex.Transparency = 0.4
+		tex.Face = face
+		tex.StudsPerTileU = 1.5
+		tex.StudsPerTileV = 1.5
+		tex.Parent = part
+	end
+end
+
+local function enforcePartStyle(part: BasePart)
+	if not part.Parent or isOtherPlayerCharacter(part) or not isWithinCharacterRadius(part) then
+		return
+	end
+
+	if currentOption.mode == "xcg" then
+		if part.Material ~= Enum.Material.Water then
+			part.Material = Enum.Material.Cobblestone
+		end
+		part.Color = Color3.fromRGB(15, 15, 18)
+		part.Reflectance = 0.04
+		applyXcgPattern(part)
+	else
+		if part.Material ~= Enum.Material.Water then
+			part.Material = Enum.Material.Cobblestone
+		end
+		if part.Color ~= currentOption.color then
+			part.Color = currentOption.color
+		end
+		part.Reflectance = 0.03
+		applyLineHighlights(part)
+	end
+end
+
+local function registerWeaponPart(part: BasePart)
+	enforcePartStyle(part)
+	if trackedParts[part] then
+		return
+	end
+	trackedParts[part] = true
+
+	part.Destroying:Connect(function()
+		trackedParts[part] = nil
+	end)
+
+	part:GetPropertyChangedSignal("Color"):Connect(function()
+		local expected = (currentOption.mode == "xcg") and Color3.fromRGB(15, 15, 18) or currentOption.color
+		if part.Color ~= expected and isWithinCharacterRadius(part) then
+			task.defer(enforcePartStyle, part)
+		end
+	end)
+end
+
+local function processInstance(obj: Instance)
+	if obj.Name == "Valvula_LineHighlight" or obj.Name == "Valvula_XcgPattern" or isOtherPlayerCharacter(obj) then
+		return
+	end
+	if not isWithinCharacterRadius(obj) then
+		return
+	end
+
+	if isFlashEffect(obj) then
+		if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+			or obj:IsA("PointLight") or obj:IsA("SurfaceLight") or obj:IsA("SpotLight")
+		then
+			pcall(function()
+				obj.Enabled = true
+			end)
+		end
+		return
+	end
+
+	if not isWeaponObject(obj) then
+		return
+	end
+
+	if obj:IsA("SurfaceAppearance") then
+		pcall(function()
+			obj:Destroy()
+		end)
+	elseif obj:IsA("Texture") or obj:IsA("Decal") then
+		obj.Transparency = 1
+	elseif obj:IsA("BasePart") then
+		registerWeaponPart(obj)
+	end
+end
+
+local function refreshAllWeapons()
+	for part in pairs(trackedParts) do
+		if part and part.Parent and not isOtherPlayerCharacter(part) then
+			enforcePartStyle(part)
+		else
+			trackedParts[part] = nil
+		end
+	end
+end
+
+local function watchRoot(root: Instance?)
+	if not root or watchedRoots[root] then
+		return
+	end
+	watchedRoots[root] = true
+
+	for _, desc in ipairs(root:GetDescendants()) do
+		processInstance(desc)
+	end
+
+	root.DescendantAdded:Connect(function(desc)
+		processInstance(desc)
+		task.delay(0.15, processInstance, desc)
+	end)
+end
+
+local function createWindUI()
+	local window = WindUI:CreateWindow({
+		Title = "Válvula Studio",
+		Icon = "palette",
+		Author = "MVS",
+		Folder = "ValvulaStudio",
+		Size = UDim2.fromOffset(360, 320),
+		Transparent = true,
+		Theme = "Dark",
+		SideBarWidth = 110,
+	})
+
+	local mainTab = window:Tab({
+		Title = "Colores",
+		Icon = "droplet",
+	})
+
+	local section = mainTab:Section({
+		Title = "Estilos de arma (Predeterminado: Negro)",
+		Opened = true,
+	})
+
+	for _, opt in ipairs(COLOR_OPTIONS) do
+		section:Button({
+			Title = opt.name,
+			Desc = (opt.mode == "xcg") and "Negro con rayas blancas y estrellas/puntos" or "Resaltado de líneas",
+			Callback = function()
+				currentOption = opt
+				refreshAllWeapons()
+			end,
+		})
+	end
+end
+
+createWindUI()
+
+watchRoot(player:FindFirstChildOfClass("Backpack"))
+watchRoot(Workspace.CurrentCamera)
+if player.Character then
+	watchRoot(player.Character)
+end
+
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	watchRoot(Workspace.CurrentCamera)
+end)
+
+player.CharacterAdded:Connect(function(char)
+	watchRoot(char)
+	local bp = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
+	watchRoot(bp)
+	task.delay(0.15, refreshAllWeapons)
+end)
+
+-- Revisión suave cada 0.8s solo de las piezas ya rastreadas dentro del radio
+local accum = 0
+RunService.Heartbeat:Connect(function(dt)
+	accum += dt
+	if accum >= 0.8 then
+		accum = 0
+		for part in pairs(trackedParts) do
+			if part and part.Parent and not isOtherPlayerCharacter(part) then
+				if isWithinCharacterRadius(part) then
+					enforcePartStyle(part)
+				end
+			else
+				trackedParts[part] = nil
+			end
+		end
+	end
+end)
